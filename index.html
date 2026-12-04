@@ -192,6 +192,8 @@
             border-top: 1px solid var(--border);
         }
         .rest-section.hidden { display: none; }
+        .rest-section .link-list + .group,
+        .rest-section .group + .group { margin-top: 20px; }
 
         .section-title {
             font: 500 10px/1 var(--font-display);
@@ -472,16 +474,6 @@
                         </ul>
                     </div>
 
-                    <div class="rest-section" data-title="local">
-                        <h2 class="section-title">local</h2>
-                        <ul class="link-list">
-                            <li><a href="https://redirect.ycookiey.com/r/g3h4i5j6">DB</a></li>
-                            <li><a href="https://redirect.ycookiey.com/r/k7l8m9n0">Server</a></li>
-                            <li><a href="https://redirect.ycookiey.com/r/o1p2q3r4">Local DB</a></li>
-                            <li><a href="https://redirect.ycookiey.com/r/s5t6u7v8">3000</a></li>
-                        </ul>
-                    </div>
-
                     <div class="rest-section" data-title="campus">
                         <h2 class="section-title">campus</h2>
                         <ul class="link-list">
@@ -596,7 +588,7 @@
             localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
         };
 
-        const linkData = [...document.querySelectorAll('.link-list a')].map((a) => {
+        const toLinkItem = (a) => {
             const group = a.closest('[data-label]');
             const container = a.closest('[data-title]');
             const groupName = group ? group.dataset.label || '' : '';
@@ -604,7 +596,8 @@
             const tag = groupName || (sectionName === 'top' || sectionName === 'hidden' ? '' : sectionName);
             const href = a.getAttribute('href') || '';
             return { text: a.textContent, href, section: tag, el: a, host: getHost(href), icon: ICON_DEFAULT };
-        });
+        };
+        const linkData = [...document.querySelectorAll('.link-list a')].map(toLinkItem);
 
         const loadDeferredIcons = () => {
             for (const item of linkData) {
@@ -620,6 +613,89 @@
             return (linkIndex ??= yfuzzy.createIndex(linkData, { getText: (item) => item.text }));
         };
         defer(getLinkIndex);
+
+        // Optional links from a server on the same machine: LOCAL_LINKS_URL returns [{ title, url, group? }].
+        // Fetched after the first paint so it never delays the page; if nothing answers, nothing is shown.
+        const LOCAL_LINKS_URL = 'http://localhost/links.json';
+        const LOCAL_TITLE = 'local';
+        const LOCAL_TIMEOUT_MS = 500;
+        const isHttpUrl = (s) => typeof s === 'string' && /^https?:\/\//i.test(s);
+
+        const renderLocalLinks = (items) => {
+            items = items.filter((it) => it && typeof it.title === 'string' && isHttpUrl(it.url));
+            if (!items.length) return;
+            const section = document.createElement('div');
+            section.className = 'rest-section';
+            section.dataset.title = LOCAL_TITLE;
+            const title = document.createElement('h2');
+            title.className = 'section-title';
+            title.textContent = LOCAL_TITLE;
+            section.append(title);
+            const lists = new Map(); // group name ('' = none) -> its ul
+            const listFor = (group) => {
+                let ul = lists.get(group);
+                if (ul) return ul;
+                ul = document.createElement('ul');
+                ul.className = 'link-list';
+                if (group) {
+                    const box = document.createElement('div');
+                    box.className = 'group';
+                    box.dataset.label = group;
+                    const label = document.createElement('div');
+                    label.className = 'group-label';
+                    label.textContent = group;
+                    box.append(label, ul);
+                    section.append(box);
+                } else {
+                    section.append(ul);
+                }
+                lists.set(group, ul);
+                return ul;
+            };
+            if (items.some((it) => !it.group)) listFor(''); // links without a group come first
+            const added = [];
+            for (const it of items) {
+                const li = document.createElement('li');
+                const a = document.createElement('a');
+                a.href = it.url;
+                a.textContent = it.title;
+                li.append(a);
+                listFor(typeof it.group === 'string' ? it.group : '').append(li);
+                added.push(a);
+            }
+            // Last in the grid, so the sections already shown do not move.
+            document.querySelector('.rest-section.hidden').before(section);
+            // host '' skips the favicon lookup: favicons/ has no icons for local hosts.
+            for (const a of added) linkData.push({ ...toLinkItem(a), host: '' });
+            linkIndex = null; // rebuilt with these on the next search
+        };
+
+        // While the browser still has to ask for the Local Network Access permission (Chrome 142+),
+        // wait for the answer instead of giving up after LOCAL_TIMEOUT_MS.
+        const localPermission = async () => {
+            for (const name of ['loopback-network', 'local-network-access']) {
+                try { return (await navigator.permissions.query({ name })).state; } catch {}
+            }
+            return 'granted';
+        };
+
+        const loadLocalLinks = async () => {
+            const state = await localPermission();
+            if (state === 'denied') return;
+            const ctrl = new AbortController();
+            const timer = state === 'prompt' ? 0 : setTimeout(() => ctrl.abort(), LOCAL_TIMEOUT_MS);
+            try {
+                const r = await fetch(LOCAL_LINKS_URL, { signal: ctrl.signal, cache: 'no-store', credentials: 'omit' });
+                if (!r.ok) return;
+                const items = await r.json();
+                if (Array.isArray(items)) renderLocalLinks(items);
+            } catch {
+                // not answering, or not allowed: show nothing
+            } finally {
+                clearTimeout(timer);
+            }
+        };
+        requestAnimationFrame(() => setTimeout(loadLocalLinks, 0));
 
         const getIcon = (item) => item.icon || ICON_DEFAULT;
 

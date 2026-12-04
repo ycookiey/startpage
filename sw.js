@@ -1,4 +1,4 @@
-const VERSION = 22;
+const VERSION = 23;
 const CACHE_NAME = `startpage-v${VERSION}`;
 const ASSETS = [
   '/',
@@ -42,8 +42,10 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // version.json must come from the network to detect a new deployment, and private redirects must reach the sign-in check
-  if (url.pathname === '/version.json' || url.hostname === 'redirect.ycookiey.com') {
+  // version.json must come from the network to detect a new deployment, private redirects must reach the
+  // sign-in check, and requests to localhost must reach the local server, not the cache
+  if (url.pathname === '/version.json' || url.hostname === 'redirect.ycookiey.com' ||
+      url.hostname === 'localhost' || url.hostname.endsWith('.localhost')) {
     return;
   }
 
